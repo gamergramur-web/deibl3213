@@ -1,4 +1,3 @@
-
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.IO;
@@ -44,6 +43,9 @@ public partial class MainWindow : Window
     private List<Backup> _backups = new();
     private Setting? _selected;
 
+    // Защита от вызова обработчиков до полной инициализации окна.
+    private bool _isInitializing = true;
+
     private readonly string _backupFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
         "OptiPanel",
@@ -52,22 +54,36 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        LoadBackups();
 
-        CategoryBox.Items.Add("Все разделы");
-
-        foreach (var c in _all.Select(x => x.Category).Distinct())
-            CategoryBox.Items.Add(c);
-
-        CategoryBox.SelectedIndex = 0;
+        // Сначала назначаем источник данных таблице.
         SettingsGrid.ItemsSource = _all;
 
+        LoadBackups();
+
+        // Заполняем категории.
+        CategoryBox.Items.Clear();
+        CategoryBox.Items.Add("Все разделы");
+
+        foreach (var category in _all.Select(x => x.Category).Distinct())
+        {
+            CategoryBox.Items.Add(category);
+        }
+
+        // Выбираем первую категорию.
+        CategoryBox.SelectedIndex = 0;
+
+        // Теперь окно готово к обработке событий.
+        _isInitializing = false;
+
+        Filter();
         RefreshAll();
 
         Log("OptiPanel запущен. Исходные значения будут сохранены перед первым изменением.");
 
         if (!IsAdministrator())
+        {
             Log("ВНИМАНИЕ: приложение запущено без прав администратора. Часть HKLM-настроек будет недоступна.");
+        }
     }
 
     private static bool IsAdministrator()
@@ -194,7 +210,6 @@ public partial class MainWindow : Window
         Add("Система", "Explorer startup delay", "Убирает искусственную задержку запуска приложений автозагрузки.", "HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "StartupDelayInMSec", "0", RegistryValueKind.DWord, "Средний");
         Add("Система", "Aero Peek", "Отключает предварительный просмотр рабочего стола при наведении на кнопку показа рабочего стола.", "HKCU", "Software\\Microsoft\\Windows\\DWM", "EnableAeroPeek", "0", RegistryValueKind.DWord, "Низкий");
 
-        // 74-я настройка: исправляет падение при проверке количества записей.
         Add("Система", "Disable transparency effects", "Отключает эффекты прозрачности интерфейса Windows.", "HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "EnableTransparency", "0");
 
         if (x.Count != 74)
@@ -257,9 +272,13 @@ public partial class MainWindow : Window
     private void SaveBackups()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_backupFile)!);
+
         File.WriteAllText(
             _backupFile,
-            JsonSerializer.Serialize(_backups, new JsonSerializerOptions { WriteIndented = true }));
+            JsonSerializer.Serialize(_backups, new JsonSerializerOptions
+            {
+                WriteIndented = true
+            }));
     }
 
     private void LoadBackups()
@@ -267,7 +286,10 @@ public partial class MainWindow : Window
         try
         {
             if (File.Exists(_backupFile))
-                _backups = JsonSerializer.Deserialize<List<Backup>>(File.ReadAllText(_backupFile)) ?? new();
+            {
+                _backups = JsonSerializer.Deserialize<List<Backup>>(
+                    File.ReadAllText(_backupFile)) ?? new();
+            }
         }
         catch (Exception e)
         {
@@ -275,7 +297,8 @@ public partial class MainWindow : Window
         }
     }
 
-    private Backup? GetBackup(int id) => _backups.LastOrDefault(b => b.Id == id);
+    private Backup? GetBackup(int id) =>
+        _backups.LastOrDefault(b => b.Id == id);
 
     private void Apply(Setting s)
     {
@@ -289,6 +312,7 @@ public partial class MainWindow : Window
         }
 
         using var b = Base(s.Hive);
+
         using var k = b.CreateSubKey(s.Key, true)
             ?? throw new InvalidOperationException("Не удалось открыть ключ реестра.");
 
@@ -299,15 +323,18 @@ public partial class MainWindow : Window
                     ? unchecked((int)0xffffffff)
                     : Convert.ToInt32(s.Target, System.Globalization.CultureInfo.InvariantCulture),
 
-            RegistryValueKind.QWord => Convert.ToInt64(s.Target),
+            RegistryValueKind.QWord =>
+                Convert.ToInt64(s.Target, System.Globalization.CultureInfo.InvariantCulture),
 
             _ => s.Target
         };
 
         k.SetValue(s.ValueName, value, s.Kind);
+
         s.Status = "Применено";
 
         Log($"Применено: {s.Name} → {s.Target}");
+
         RefreshDetail();
     }
 
@@ -327,6 +354,7 @@ public partial class MainWindow : Window
         if (backup.Existed)
         {
             using var writable = k ?? b.CreateSubKey(backup.Key, true)!;
+
             var kind = Enum.Parse<RegistryValueKind>(backup.Kind);
 
             writable.SetValue(
@@ -343,8 +371,11 @@ public partial class MainWindow : Window
         }
 
         Log($"Откат: {s.Name}");
+
         _backups.RemoveAll(z => z.Id == s.Id);
+
         SaveBackups();
+
         RefreshDetail();
     }
 
@@ -356,8 +387,12 @@ public partial class MainWindow : Window
             using var k = b.OpenSubKey(s.Key, false);
 
             if (k == null ||
-                !k.GetValueNames().Contains(s.ValueName, StringComparer.OrdinalIgnoreCase))
+                !k.GetValueNames().Contains(
+                    s.ValueName,
+                    StringComparer.OrdinalIgnoreCase))
+            {
                 return "(значение отсутствует)";
+            }
 
             var v = k.GetValue(
                 s.ValueName,
@@ -386,6 +421,7 @@ public partial class MainWindow : Window
         }
 
         SettingsGrid.Items.Refresh();
+
         RefreshDetail();
 
         FooterStatus.Text =
@@ -426,7 +462,11 @@ public partial class MainWindow : Window
 
     private void Setting_Selected(object sender, SelectionChangedEventArgs e)
     {
+        if (_isInitializing)
+            return;
+
         _selected = SettingsGrid.SelectedItem as Setting;
+
         RefreshDetail();
     }
 
@@ -490,7 +530,9 @@ public partial class MainWindow : Window
             "Подтверждение",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning) != MessageBoxResult.Yes)
+        {
             return;
+        }
 
         foreach (var s in _all.ToList())
         {
@@ -544,30 +586,50 @@ public partial class MainWindow : Window
         RefreshAll();
     }
 
-    private void Search_Changed(object sender, TextChangedEventArgs e) =>
+    private void Search_Changed(object sender, TextChangedEventArgs e)
+    {
         Filter();
+    }
 
-    private void Category_Changed(object sender, SelectionChangedEventArgs e) =>
+    private void Category_Changed(object sender, SelectionChangedEventArgs e)
+    {
         Filter();
+    }
 
     private void Filter()
     {
-        if (SettingsGrid == null || CategoryBox.SelectedItem == null)
+        // Не запускаем фильтр до завершения инициализации окна.
+        if (_isInitializing ||
+            SettingsGrid == null ||
+            CategoryBox == null ||
+            SearchBox == null ||
+            SettingsGrid.ItemsSource == null)
+        {
             return;
+        }
 
-        var q = SearchBox.Text.Trim();
-        var cat = CategoryBox.SelectedItem.ToString();
+        string q = SearchBox.Text?.Trim() ?? "";
+        string cat = CategoryBox.SelectedItem?.ToString() ?? "Все разделы";
 
         var view = CollectionViewSource.GetDefaultView(SettingsGrid.ItemsSource);
 
-        view.Filter = o =>
-        {
-            var s = (Setting)o;
+        if (view == null)
+            return;
 
-            return (cat == "Все разделы" || s.Category == cat) &&
-                   (q.Length == 0 ||
-                    s.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
-                    s.Description.Contains(q, StringComparison.OrdinalIgnoreCase));
+        view.Filter = item =>
+        {
+            if (item is not Setting s)
+                return false;
+
+            bool categoryMatches =
+                cat == "Все разделы" || s.Category == cat;
+
+            bool searchMatches =
+                q.Length == 0 ||
+                s.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                s.Description.Contains(q, StringComparison.OrdinalIgnoreCase);
+
+            return categoryMatches && searchMatches;
         };
     }
 }
