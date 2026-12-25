@@ -222,6 +222,73 @@
             </TabItem>
 
             <!-- ОПТИМИЗАЦИЯ CS2 -->
+            <StackPanel Margin="16">
+
+    <TextBlock Text="РЕЗУЛЬТАТЫ ТЕСТИРОВАНИЯ"
+               FontSize="18"
+               FontWeight="Bold"
+               Margin="0,0,0,15"/>
+
+    <UniformGrid Columns="3" Margin="0,0,0,15">
+
+        <Border Background="#202638" CornerRadius="8" Padding="15" Margin="4">
+            <StackPanel>
+                <TextBlock Text="AVG FPS" Foreground="#AAAAAA"/>
+                <TextBlock x:Name="OptAvg" Text="—"
+                           FontSize="25" FontWeight="Bold"/>
+            </StackPanel>
+        </Border>
+
+        <Border Background="#202638" CornerRadius="8" Padding="15" Margin="4">
+            <StackPanel>
+                <TextBlock Text="P1 FPS" Foreground="#AAAAAA"/>
+                <TextBlock x:Name="OptP1" Text="—"
+                           FontSize="25" FontWeight="Bold"/>
+            </StackPanel>
+        </Border>
+
+        <Border Background="#202638" CornerRadius="8" Padding="15" Margin="4">
+            <StackPanel>
+                <TextBlock Text="P99 FRAME TIME" Foreground="#AAAAAA"/>
+                <TextBlock x:Name="OptFrameTime" Text="—"
+                           FontSize="25" FontWeight="Bold"/>
+            </StackPanel>
+        </Border>
+
+    </UniformGrid>
+
+    <Button Content="ЗАПУСТИТЬ ДИАГНОСТИКУ"
+            Click="RunOptimizationDiagnostics_Click"
+            Height="42" Margin="4"/>
+
+    <Button Content="CS2 ABOVE NORMAL · 60 СЕКУНД"
+            Click="SetCs2AboveNormal_Click"
+            Height="42" Margin="4"/>
+
+    <Button Content="ВЕРНУТЬ NORMAL"
+            Click="SetCs2Normal_Click"
+            Height="42" Margin="4"/>
+
+    <TextBlock Text="Состояние приоритета"
+               FontWeight="Bold" Margin="4,15,4,5"/>
+
+    <TextBlock x:Name="PriorityResult"
+               Text="Обычный режим"
+               Margin="4"/>
+
+    <TextBlock Text="Диагностика"
+               FontWeight="Bold" Margin="4,15,4,5"/>
+
+    <TextBox x:Name="OptimizationResult"
+             Height="260"
+             IsReadOnly="True"
+             TextWrapping="Wrap"
+             VerticalScrollBarVisibility="Auto"
+             Background="#171B27"
+             Foreground="White"
+             Padding="10"/>
+
+</StackPanel>
             <TabItem Header="ОПТИМИЗАЦИЯ CS2">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="14">
