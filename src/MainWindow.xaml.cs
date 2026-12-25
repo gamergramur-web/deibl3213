@@ -1,3 +1,4 @@
+
 using Microsoft.Win32;
 using System.Diagnostics;
 using System.Globalization;
@@ -52,6 +53,13 @@ public partial class MainWindow : Window
         public string CpuTime { get; set; } = "";
     }
 
+    public sealed class StartupRow
+    {
+        public string Name { get; set; } = "";
+        public string Command { get; set; } = "";
+        public string Location { get; set; } = "";
+    }
+
     private sealed class PowerPlanItem(string guid, string name)
     {
         public string Guid { get; } = guid;
@@ -66,31 +74,27 @@ public partial class MainWindow : Window
 
     private readonly string _backupFile = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-        "OptiPanel",
-        "backups.json");
+        "OptiPanel", "backups.json");
 
-    private readonly DispatcherTimer _monitorTimer = new()
-    {
-        Interval = TimeSpan.FromSeconds(1)
-    };
+    private readonly DispatcherTimer _monitorTimer =
+        new() { Interval = TimeSpan.FromSeconds(1) };
 
-    private readonly DispatcherTimer _priorityResetTimer = new()
-    {
-        Interval = TimeSpan.FromSeconds(60)
-    };
+    private readonly DispatcherTimer _priorityResetTimer =
+        new() { Interval = TimeSpan.FromSeconds(60) };
+
+    private int _priorityTestPid = -1;
+    private ProcessPriorityClass? _originalPriority;
 
     private ulong _lastIdle, _lastKernel, _lastUser;
     private bool _hasCpuSample;
-
-    private int? _priorityTestPid;
-    private ProcessPriorityClass? _originalPriority;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MEMORYSTATUSEX
     {
         public uint dwLength, dwMemoryLoad;
-        public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile,
-            ullAvailPageFile, ullTotalVirtual, ullAvailVirtual;
+        public ulong ullTotalPhys, ullAvailPhys;
+        public ulong ullTotalPageFile, ullAvailPageFile;
+        public ulong ullTotalVirtual, ullAvailVirtual;
         public ulong ullAvailExtendedVirtual;
     }
 
@@ -99,9 +103,7 @@ public partial class MainWindow : Window
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetSystemTimes(
-        out FILETIME idle,
-        out FILETIME kernel,
-        out FILETIME user);
+        out FILETIME idle, out FILETIME kernel, out FILETIME user);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct FILETIME
@@ -116,16 +118,13 @@ public partial class MainWindow : Window
         InitializeComponent();
 
         SettingsGrid.ItemsSource = _all;
-
         LoadBackups();
 
         CategoryBox.Items.Add("Все разделы");
-
         foreach (var category in _all.Select(s => s.Category).Distinct())
             CategoryBox.Items.Add(category);
 
         CategoryBox.SelectedIndex = 0;
-
         _isInitializing = false;
 
         Filter();
@@ -137,20 +136,18 @@ public partial class MainWindow : Window
         _monitorTimer.Start();
 
         _priorityResetTimer.Tick += (_, _) => RestoreCs2Priority();
-
-        Log("OptiPanel 3.0 запущен.");
-        Log("Резервные копии создаются перед изменением параметров.");
+        
+        Log("OptiPanel запущен. Резервное копирование включено.");
 
         if (!IsAdministrator())
-            Log("Приложение запущено без прав администратора.");
+            Log("Без прав администратора некоторые системные изменения недоступны.");
     }
 
     private static bool IsAdministrator()
     {
         using var id = WindowsIdentity.GetCurrent();
-
-        return new WindowsPrincipal(id)
-            .IsInRole(WindowsBuiltInRole.Administrator);
+        return new WindowsPrincipal(id).IsInRole(
+            WindowsBuiltInRole.Administrator);
     }
 
     private static List<Setting> BuildCatalog()
@@ -158,14 +155,8 @@ public partial class MainWindow : Window
         var x = new List<Setting>();
         int n = 0;
 
-        void Add(
-            string cat,
-            string name,
-            string desc,
-            string hive,
-            string key,
-            string value,
-            string target,
+        void Add(string cat, string name, string desc,
+            string hive, string key, string value, string target,
             RegistryValueKind kind = RegistryValueKind.DWord,
             string risk = "Низкий")
         {
@@ -268,7 +259,7 @@ public partial class MainWindow : Window
         Add("Система", "Auto end tasks", "Автоматически завершает зависшие приложения при выходе; возможна потеря несохранённых данных.", "HKCU", desk, "AutoEndTasks", "1", RegistryValueKind.String, "Средний");
         Add("Система", "Hung app timeout", "Уменьшает ожидание ответа зависшего приложения.", "HKCU", desk, "HungAppTimeout", "5000", RegistryValueKind.String, "Средний");
         Add("Система", "Wait to kill app timeout", "Уменьшает ожидание завершения приложения при выключении.", "HKCU", desk, "WaitToKillAppTimeout", "5000", RegistryValueKind.String, "Средний");
-        Add("Система", "Explorer startup delay", "Убирает искусственную задержку запуска приложений автозагрузки.", "HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "StartupDelayInMSec", "0", RegistryValueKind.DWord, "Средний");
+        Add("Система", "Explorer startup delay", "Убирает искусственную задержку запуска приложений автозагрузки.", "HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Serialize", "StartupDelayInMSec", "0");
         Add("Система", "Aero Peek", "Отключает предварительный просмотр рабочего стола при наведении.", "HKCU", "Software\\Microsoft\\Windows\\DWM", "EnableAeroPeek", "0");
         Add("Система", "Disable transparency effects", "Отключает эффекты прозрачности интерфейса Windows.", "HKCU", "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "EnableTransparency", "0");
 
@@ -290,11 +281,11 @@ public partial class MainWindow : Window
         using var k = b.OpenSubKey(s.Key, false);
 
         bool exists = k?.GetValueNames().Contains(
-            s.ValueName,
-            StringComparer.OrdinalIgnoreCase) == true;
+            s.ValueName, StringComparer.OrdinalIgnoreCase) == true;
 
         object? val = exists
-            ? k!.GetValue(s.ValueName, null, RegistryValueOptions.DoNotExpandEnvironmentNames)
+            ? k!.GetValue(s.ValueName, null,
+                RegistryValueOptions.DoNotExpandEnvironmentNames)
             : null;
 
         var kind = exists ? k!.GetValueKind(s.ValueName) : s.Kind;
@@ -334,11 +325,8 @@ public partial class MainWindow : Window
     private void SaveBackups()
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_backupFile)!);
-
-        File.WriteAllText(
-            _backupFile,
-            JsonSerializer.Serialize(
-                _backups,
+        File.WriteAllText(_backupFile,
+            JsonSerializer.Serialize(_backups,
                 new JsonSerializerOptions { WriteIndented = true }));
     }
 
@@ -347,11 +335,8 @@ public partial class MainWindow : Window
         try
         {
             if (File.Exists(_backupFile))
-            {
-                _backups =
-                    JsonSerializer.Deserialize<List<Backup>>(
-                        File.ReadAllText(_backupFile)) ?? new();
-            }
+                _backups = JsonSerializer.Deserialize<List<Backup>>(
+                    File.ReadAllText(_backupFile)) ?? new();
         }
         catch (Exception e)
         {
@@ -400,19 +385,14 @@ public partial class MainWindow : Window
                 s.Target.Equals("ffffffff", StringComparison.OrdinalIgnoreCase)
                     ? unchecked((int)0xffffffff)
                     : Convert.ToInt32(s.Target, CultureInfo.InvariantCulture),
-
             RegistryValueKind.QWord =>
                 Convert.ToInt64(s.Target, CultureInfo.InvariantCulture),
-
             _ => s.Target
         };
 
         k.SetValue(s.ValueName, value, s.Kind);
-
         s.Status = "Применено";
-
         Log($"Применено: {s.Name} → {s.Target}");
-
         RefreshDetail();
     }
 
@@ -432,14 +412,9 @@ public partial class MainWindow : Window
         if (backup.Existed)
         {
             using var writable = k ?? b.CreateSubKey(backup.Key, true)!;
-
             var kind = Enum.Parse<RegistryValueKind>(backup.Kind);
-
-            writable.SetValue(
-                backup.ValueName,
-                ParseValue(backup.Value, kind),
-                kind);
-
+            writable.SetValue(backup.ValueName,
+                ParseValue(backup.Value, kind), kind);
             s.Status = "Восстановлено";
         }
         else
@@ -449,9 +424,7 @@ public partial class MainWindow : Window
         }
 
         Log($"Откат: {s.Name}");
-
         _backups.RemoveAll(z => z.Id == s.Id);
-
         SaveBackups();
         RefreshDetail();
     }
@@ -465,13 +438,10 @@ public partial class MainWindow : Window
 
             if (k == null ||
                 !k.GetValueNames().Contains(
-                    s.ValueName,
-                    StringComparer.OrdinalIgnoreCase))
+                    s.ValueName, StringComparer.OrdinalIgnoreCase))
                 return "(значение отсутствует)";
 
-            var v = k.GetValue(
-                s.ValueName,
-                null,
+            var v = k.GetValue(s.ValueName, null,
                 RegistryValueOptions.DoNotExpandEnvironmentNames);
 
             return SerializeValue(v, k.GetValueKind(s.ValueName)) ?? "(пусто)";
@@ -487,7 +457,6 @@ public partial class MainWindow : Window
         foreach (var s in _all)
         {
             string cur = ReadCurrent(s);
-
             s.Status = cur == s.Target
                 ? "Уже задано"
                 : GetBackup(s.Id) != null
@@ -499,13 +468,12 @@ public partial class MainWindow : Window
         RefreshDetail();
 
         FooterStatus.Text =
-            $"{_all.Count} параметра · {_backups.Count} резервных копий · измерения не подменяются оценками";
+            $"{_all.Count} параметра · {_backups.Count} резервных копий";
     }
 
     private void RefreshDetail()
     {
-        if (_selected == null)
-            return;
+        if (_selected == null) return;
 
         DetailName.Text = $"{_selected.Id:00}. {_selected.Name}";
         DetailDescription.Text = _selected.Description;
@@ -525,8 +493,7 @@ public partial class MainWindow : Window
 
     private void Log(string message)
     {
-        if (LogBox == null)
-            return;
+        if (LogBox == null) return;
 
         LogBox.AppendText(
             $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}");
@@ -536,9 +503,7 @@ public partial class MainWindow : Window
 
     private void Setting_Selected(object sender, SelectionChangedEventArgs e)
     {
-        if (_isInitializing)
-            return;
-
+        if (_isInitializing) return;
         _selected = SettingsGrid.SelectedItem as Setting;
         RefreshDetail();
     }
@@ -555,8 +520,7 @@ public partial class MainWindow : Window
 
     private void ApplyOne_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected == null)
-            return;
+        if (_selected == null) return;
 
         try
         {
@@ -566,19 +530,14 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log("ОШИБКА применения " + _selected.Name + ": " + ex.Message);
-
-            MessageBox.Show(
-                ex.Message,
-                "OptiPanel",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            MessageBox.Show(ex.Message, "OptiPanel",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
     private void RollbackOne_Click(object sender, RoutedEventArgs e)
     {
-        if (_selected == null)
-            return;
+        if (_selected == null) return;
 
         try
         {
@@ -588,12 +547,8 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             Log("ОШИБКА отката: " + ex.Message);
-
-            MessageBox.Show(
-                ex.Message,
-                "OptiPanel",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            MessageBox.Show(ex.Message, "OptiPanel",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -625,8 +580,7 @@ public partial class MainWindow : Window
     private void ApplyProfile_Click(object sender, RoutedEventArgs e)
     {
         var candidates = _all
-            .Where(s =>
-                s.Category is "Игры" or "Мышь и ввод" or "Интерфейс Windows")
+            .Where(s => s.Category is "Игры" or "Мышь и ввод" or "Интерфейс Windows")
             .Where(s => s.Risk == "Низкий")
             .ToList();
 
@@ -639,24 +593,15 @@ public partial class MainWindow : Window
 
         foreach (var s in candidates)
         {
-            try
-            {
-                Apply(s);
-            }
-            catch (Exception ex)
-            {
-                Log($"Пропуск {s.Name}: {ex.Message}");
-            }
+            try { Apply(s); }
+            catch (Exception ex) { Log($"Пропуск {s.Name}: {ex.Message}"); }
         }
 
         RefreshAll();
     }
 
-    private void Search_Changed(object sender, TextChangedEventArgs e) =>
-        Filter();
-
-    private void Category_Changed(object sender, SelectionChangedEventArgs e) =>
-        Filter();
+    private void Search_Changed(object sender, TextChangedEventArgs e) => Filter();
+    private void Category_Changed(object sender, SelectionChangedEventArgs e) => Filter();
 
     private void Filter()
     {
@@ -671,9 +616,7 @@ public partial class MainWindow : Window
         string cat = CategoryBox.SelectedItem?.ToString() ?? "Все разделы";
 
         var view = CollectionViewSource.GetDefaultView(SettingsGrid.ItemsSource);
-
-        if (view == null)
-            return;
+        if (view == null) return;
 
         view.Filter = item =>
             item is Setting s &&
@@ -697,9 +640,7 @@ public partial class MainWindow : Window
 
             if (GetSystemTimes(out var idle, out var kernel, out var user))
             {
-                ulong i = idle.Value;
-                ulong k = kernel.Value;
-                ulong u = user.Value;
+                ulong i = idle.Value, k = kernel.Value, u = user.Value;
 
                 if (_hasCpuSample)
                 {
@@ -726,12 +667,8 @@ public partial class MainWindow : Window
 
             if (GlobalMemoryStatusEx(ref mem))
             {
-                double used =
-                    (mem.ullTotalPhys - mem.ullAvailPhys) /
-                    1024d / 1024d / 1024d;
-
-                double total =
-                    mem.ullTotalPhys / 1024d / 1024d / 1024d;
+                double used = (mem.ullTotalPhys - mem.ullAvailPhys) / 1024d / 1024d / 1024d;
+                double total = mem.ullTotalPhys / 1024d / 1024d / 1024d;
 
                 RamValue.Text = $"{used:0.0} / {total:0.0} ГБ";
                 RamDetail.Text = $"Занято {mem.dwMemoryLoad}%";
@@ -739,9 +676,7 @@ public partial class MainWindow : Window
 
             var rows = new List<ProcessRow>();
 
-            foreach (var p in Process.GetProcesses()
-                .OrderByDescending(SafeMemory)
-                .Take(30))
+            foreach (var p in Process.GetProcesses())
             {
                 try
                 {
@@ -749,38 +684,22 @@ public partial class MainWindow : Window
                     {
                         Name = p.ProcessName,
                         Pid = p.Id,
-                        MemoryMb = Math.Round(
-                            p.WorkingSet64 / 1024d / 1024d, 1),
+                        MemoryMb = Math.Round(p.WorkingSet64 / 1024d / 1024d, 1),
                         CpuTime = p.TotalProcessorTime.ToString(@"mm\:ss")
                     });
                 }
-                catch
-                {
-                    // Процесс мог завершиться.
-                }
-                finally
-                {
-                    p.Dispose();
-                }
+                catch { }
+                finally { p.Dispose(); }
             }
 
-            ProcessesGrid.ItemsSource = rows;
+            ProcessesGrid.ItemsSource = rows
+                .OrderByDescending(p => p.MemoryMb)
+                .Take(30)
+                .ToList();
         }
         catch (Exception ex)
         {
             Log("Мониторинг: " + ex.Message);
-        }
-    }
-
-    private static long SafeMemory(Process p)
-    {
-        try
-        {
-            return p.WorkingSet64;
-        }
-        catch
-        {
-            return 0;
         }
     }
 
@@ -789,32 +708,22 @@ public partial class MainWindow : Window
         try
         {
             string output = RunPowerCfg("/list");
-
-            var plans = Regex.Matches(
-                output,
-                @"([0-9a-fA-F-]{36}).*?\((.*?)\)");
+            var plans = Regex.Matches(output, @"([0-9a-fA-F-]{36}).*?\((.*?)\)");
 
             PowerPlanBox.Items.Clear();
 
             foreach (Match m in plans)
-            {
                 PowerPlanBox.Items.Add(
-                    new PowerPlanItem(
-                        m.Groups[1].Value,
-                        m.Groups[2].Value));
-            }
+                    new PowerPlanItem(m.Groups[1].Value, m.Groups[2].Value));
 
-            string active =
-                Regex.Match(output, @"([0-9a-fA-F-]{36})\s+\*")
-                    .Groups[1].Value;
+            string active = Regex.Match(output, @"([0-9a-fA-F-]{36})\s+\*")
+                .Groups[1].Value;
 
             for (int i = 0; i < PowerPlanBox.Items.Count; i++)
             {
                 if (PowerPlanBox.Items[i] is PowerPlanItem p &&
                     p.Guid.Equals(active, StringComparison.OrdinalIgnoreCase))
-                {
                     PowerPlanBox.SelectedIndex = i;
-                }
             }
 
             PowerPlanValue.Text =
@@ -831,19 +740,17 @@ public partial class MainWindow : Window
 
     private static string RunPowerCfg(string args)
     {
-        using var p = Process.Start(
-            new ProcessStartInfo("powercfg.exe", args)
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true
-            }) ?? throw new InvalidOperationException(
-                "Не удалось запустить powercfg.");
+        using var p = Process.Start(new ProcessStartInfo(
+            "powercfg.exe", args)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        }) ?? throw new InvalidOperationException("Не удалось запустить powercfg.");
 
         string output = p.StandardOutput.ReadToEnd();
         string error = p.StandardError.ReadToEnd();
-
         p.WaitForExit(5000);
 
         if (p.ExitCode != 0)
@@ -860,18 +767,13 @@ public partial class MainWindow : Window
         try
         {
             RunPowerCfg("/setactive " + plan.Guid);
-
             PowerPlanValue.Text = plan.Name;
-
             Log("Выбран план питания: " + plan.Name);
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                ex.Message,
-                "OptiPanel",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            MessageBox.Show(ex.Message, "OptiPanel",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -881,17 +783,11 @@ public partial class MainWindow : Window
         {
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                "Steam",
-                "steamapps",
-                "common",
-                "Counter-Strike Global Offensive"),
+                "Steam", "steamapps", "common", "Counter-Strike Global Offensive"),
 
             Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                "Steam",
-                "steamapps",
-                "common",
-                "Counter-Strike Global Offensive")
+                "Steam", "steamapps", "common", "Counter-Strike Global Offensive")
         };
 
         string? path = paths.FirstOrDefault(Directory.Exists);
@@ -899,17 +795,15 @@ public partial class MainWindow : Window
         if (path == null)
         {
             MessageBox.Show(
-                "Стандартная папка CS2 не найдена. Открой свойства CS2 в Steam и проверь путь установки.",
+                "Стандартная папка CS2 не найдена. Проверь путь установки в Steam.",
                 "OptiPanel");
-
             return;
         }
 
-        Process.Start(
-            new ProcessStartInfo("explorer.exe", path)
-            {
-                UseShellExecute = true
-            });
+        Process.Start(new ProcessStartInfo("explorer.exe", path)
+        {
+            UseShellExecute = true
+        });
     }
 
     private void ImportPresentMon_Click(object sender, RoutedEventArgs e)
@@ -934,18 +828,14 @@ public partial class MainWindow : Window
 
             var header = SplitCsv(lines[0]);
 
-            int idx = Array.FindIndex(
-                header,
-                h =>
-                    h.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase) ||
-                    h.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase) ||
-                    h.Equals("FrameTime", StringComparison.OrdinalIgnoreCase));
+            int idx = Array.FindIndex(header, h =>
+                h.Equals("MsBetweenPresents", StringComparison.OrdinalIgnoreCase) ||
+                h.Equals("MsBetweenDisplayChange", StringComparison.OrdinalIgnoreCase) ||
+                h.Equals("FrameTime", StringComparison.OrdinalIgnoreCase));
 
             if (idx < 0)
-            {
                 throw new InvalidDataException(
-                    "Не найден столбец MsBetweenPresents / MsBetweenDisplayChange / FrameTime. Экспортируй CSV с frame time.");
-            }
+                    "Не найден столбец frametime в CSV.");
 
             var values = new List<double>();
 
@@ -954,54 +844,43 @@ public partial class MainWindow : Window
                 var cols = SplitCsv(line);
 
                 if (idx < cols.Length &&
-                    double.TryParse(
-                        cols[idx],
-                        NumberStyles.Float,
-                        CultureInfo.InvariantCulture,
-                        out double ms) &&
-                    ms > 0 &&
-                    ms < 1000)
+                    double.TryParse(cols[idx], NumberStyles.Float,
+                        CultureInfo.InvariantCulture, out double ms) &&
+                    ms > 0 && ms < 1000)
                 {
                     values.Add(ms);
                 }
             }
 
             if (values.Count < 100)
-            {
                 throw new InvalidDataException(
-                    "Найдено меньше 100 корректных кадров. Проверь, что выбран полный CSV игрового захвата.");
-            }
+                    "Найдено меньше 100 корректных кадров.");
 
             values.Sort();
 
             double avgMs = values.Average();
             double p99 = Percentile(values, .99);
-
             double avgFps = 1000 / avgMs;
             double p1 = 1000 / p99;
 
+            OptAvg.Text = $"{avgFps:0.0}";
+            OptP1.Text = $"{p1:0.0}";
+            OptFrameTime.Text = $"{p99:0.000} мс";
+
             PresentMonResult.Text =
                 $"Кадров: {values.Count:N0}\n" +
-                $"AVG (1000 / средний frametime): {avgFps:0.0} FPS\n" +
-                $"P1 (1000 / 99-й перцентиль frametime): {p1:0.0} FPS\n" +
+                $"AVG: {avgFps:0.0} FPS\n" +
+                $"P1 (оценка через P99 frametime): {p1:0.0} FPS\n" +
                 $"Средний frametime: {avgMs:0.000} мс\n" +
                 $"P99 frametime: {p99:0.000} мс\n" +
                 $"Файл: {Path.GetFileName(dlg.FileName)}";
 
-            OptAvg.Text = $"{avgFps:0.0} FPS";
-            OptP1.Text = $"{p1:0.0} FPS";
-            OptFrameTime.Text = $"{p99:0.000} мс";
-
-            Log(
-                $"Импорт PresentMon: {avgFps:0.0} AVG / {p1:0.0} P1, {values.Count} кадров.");
+            Log($"Импорт PresentMon: {avgFps:0.0} AVG / {p1:0.0} P1.");
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                ex.Message,
-                "Ошибка CSV",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            MessageBox.Show(ex.Message, "Ошибка CSV",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
@@ -1009,8 +888,7 @@ public partial class MainWindow : Window
     {
         int index = Math.Clamp(
             (int)Math.Ceiling(percentile * sorted.Count) - 1,
-            0,
-            sorted.Count - 1);
+            0, sorted.Count - 1);
 
         return sorted[index];
     }
@@ -1027,9 +905,7 @@ public partial class MainWindow : Window
 
             if (c == '"')
             {
-                if (quoted &&
-                    i + 1 < line.Length &&
-                    line[i + 1] == '"')
+                if (quoted && i + 1 < line.Length && line[i + 1] == '"')
                 {
                     sb.Append('"');
                     i++;
@@ -1051,109 +927,73 @@ public partial class MainWindow : Window
         }
 
         result.Add(sb.ToString().Trim());
-
         return result.ToArray();
     }
 
-    // ==============================
-    // OPTIMIZATION / CS2 DIAGNOSTICS
-    // ==============================
-
     private void RunOptimizationDiagnostics_Click(object sender, RoutedEventArgs e)
     {
-        try
+        var sb = new StringBuilder();
+
+        sb.AppendLine("OPTIPANEL DIAGNOSTICS");
+        sb.AppendLine($"Время: {DateTime.Now}");
+        sb.AppendLine(new string('-', 45));
+
+        var mem = new MEMORYSTATUSEX
         {
-            using var cs = Process.GetProcessesByName("cs2").FirstOrDefault();
+            dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>()
+        };
 
-            var mem = new MEMORYSTATUSEX
-            {
-                dwLength = (uint)Marshal.SizeOf<MEMORYSTATUSEX>()
-            };
-
-            bool memoryOk = GlobalMemoryStatusEx(ref mem);
-
-            var sb = new StringBuilder();
-
-            sb.AppendLine("ДИАГНОСТИКА OPTIPANEL");
-            sb.AppendLine("==============================");
-            sb.AppendLine($"Логических потоков CPU: {Environment.ProcessorCount}");
-
-            if (memoryOk)
-            {
-                double totalRam =
-                    mem.ullTotalPhys / 1024d / 1024d / 1024d;
-
-                double freeRam =
-                    mem.ullAvailPhys / 1024d / 1024d / 1024d;
-
-                double usedRam = totalRam - freeRam;
-
-                sb.AppendLine($"ОЗУ всего: {totalRam:0.0} ГБ");
-                sb.AppendLine($"ОЗУ занято: {usedRam:0.0} ГБ");
-                sb.AppendLine($"ОЗУ свободно: {freeRam:0.0} ГБ");
-                sb.AppendLine($"Загрузка ОЗУ: {mem.dwMemoryLoad}%");
-            }
-
-            sb.AppendLine();
-
-            if (cs == null)
-            {
-                sb.AppendLine("CS2: не запущена");
-                PriorityResult.Text = "CS2 не запущена";
-            }
-            else
-            {
-                sb.AppendLine("CS2: запущена");
-                sb.AppendLine($"PID: {cs.Id}");
-                sb.AppendLine($"Приоритет: {cs.PriorityClass}");
-                sb.AppendLine(
-                    $"Память процесса: {cs.WorkingSet64 / 1024d / 1024d:0} МБ");
-                sb.AppendLine($"Потоки процесса: {cs.Threads.Count}");
-
-                PriorityResult.Text =
-                    $"PID: {cs.Id} · Приоритет: {cs.PriorityClass}";
-            }
-
-            sb.AppendLine();
-            sb.AppendLine("ТОП-10 ПРОЦЕССОВ ПО ПАМЯТИ");
-            sb.AppendLine("------------------------------");
-
-            var processes = Process.GetProcesses()
-                .OrderByDescending(SafeMemory)
-                .Take(10)
-                .ToList();
-
-            foreach (var p in processes)
-            {
-                try
-                {
-                    sb.AppendLine(
-                        $"{p.ProcessName}: {p.WorkingSet64 / 1024d / 1024d:0} МБ");
-                }
-                catch
-                {
-                    // Процесс завершился во время диагностики.
-                }
-                finally
-                {
-                    p.Dispose();
-                }
-            }
-
-            OptimizationResult.Text = sb.ToString();
-
-            Log("Диагностика системы завершена.");
-        }
-        catch (Exception ex)
+        if (GlobalMemoryStatusEx(ref mem))
         {
-            Log("Ошибка диагностики: " + ex.Message);
+            double used = (mem.ullTotalPhys - mem.ullAvailPhys) / 1024d / 1024d / 1024d;
+            double total = mem.ullTotalPhys / 1024d / 1024d / 1024d;
 
-            MessageBox.Show(
-                ex.Message,
-                "OptiPanel",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            sb.AppendLine($"RAM: {used:0.00} / {total:0.00} GB");
+            sb.AppendLine($"RAM usage: {mem.dwMemoryLoad}%");
         }
+
+        using var cs = Process.GetProcessesByName("cs2").FirstOrDefault();
+
+        if (cs != null)
+        {
+            sb.AppendLine();
+            sb.AppendLine("CS2:");
+            sb.AppendLine($"PID: {cs.Id}");
+            sb.AppendLine($"Priority: {cs.PriorityClass}");
+            sb.AppendLine($"Memory: {cs.WorkingSet64 / 1024d / 1024d:0.0} MB");
+            sb.AppendLine($"Threads: {cs.Threads.Count}");
+        }
+        else
+        {
+            sb.AppendLine();
+            sb.AppendLine("CS2 не запущена.");
+        }
+
+        sb.AppendLine();
+        sb.AppendLine("TOP PROCESSES BY MEMORY:");
+
+        var processes = new List<(string Name, double Memory)>();
+
+        foreach (var p in Process.GetProcesses())
+        {
+            try
+            {
+                processes.Add((
+                    p.ProcessName,
+                    p.WorkingSet64 / 1024d / 1024d));
+            }
+            catch { }
+            finally { p.Dispose(); }
+        }
+
+        foreach (var p in processes.OrderByDescending(x => x.Memory).Take(10))
+            sb.AppendLine($"{p.Name}: {p.Memory:0.0} MB");
+
+        OptimizationResult.Text = sb.ToString();
+
+        PriorityResult.Text = cs == null
+            ? "CS2 не запущена"
+            : $"Текущий приоритет: {cs.PriorityClass}";
     }
 
     private void SetCs2AboveNormal_Click(object sender, RoutedEventArgs e)
@@ -1164,16 +1004,11 @@ public partial class MainWindow : Window
 
             if (cs == null)
             {
-                MessageBox.Show(
-                    "Сначала запусти CS2.",
-                    "OptiPanel",
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information);
-
+                PriorityResult.Text = "CS2 не запущена.";
                 return;
             }
 
-            if (_priorityResetTimer.IsEnabled)
+            if (_priorityTestPid != -1)
                 RestoreCs2Priority();
 
             _priorityTestPid = cs.Id;
@@ -1185,19 +1020,13 @@ public partial class MainWindow : Window
             _priorityResetTimer.Start();
 
             PriorityResult.Text =
-                "Above Normal · возврат через 60 секунд";
+                "Above Normal включён. Автовозврат через 60 секунд.";
 
-            Log($"Для CS2 установлен Above Normal. PID: {cs.Id}");
+            Log("Для CS2 установлен временный Above Normal.");
         }
         catch (Exception ex)
         {
-            Log("Не удалось изменить приоритет: " + ex.Message);
-
-            MessageBox.Show(
-                ex.Message,
-                "OptiPanel",
-                MessageBoxButton.OK,
-                MessageBoxImage.Warning);
+            PriorityResult.Text = "Не удалось изменить приоритет: " + ex.Message;
         }
     }
 
@@ -1210,38 +1039,157 @@ public partial class MainWindow : Window
     {
         _priorityResetTimer.Stop();
 
-        if (_priorityTestPid == null || _originalPriority == null)
+        if (_priorityTestPid == -1 || _originalPriority == null)
         {
-            PriorityResult.Text = "Обычный режим";
+            PriorityResult.Text = "Обычный режим.";
             return;
         }
 
         try
         {
-            using var cs = Process.GetProcessById(_priorityTestPid.Value);
+            using var process = Process.GetProcessById(_priorityTestPid);
+            process.PriorityClass = _originalPriority.Value;
 
-            cs.PriorityClass = _originalPriority.Value;
-
-            Log($"Приоритет CS2 восстановлен: {_originalPriority.Value}");
-
-            PriorityResult.Text =
-                $"Восстановлен: {_originalPriority.Value}";
+            PriorityResult.Text = "Исходный приоритет восстановлен.";
+            Log("Исходный приоритет CS2 восстановлен.");
         }
         catch (ArgumentException)
         {
-            PriorityResult.Text = "CS2 завершила работу";
+            PriorityResult.Text = "CS2 уже закрыта.";
         }
         catch (Exception ex)
         {
-            Log("Ошибка возврата приоритета: " + ex.Message);
-
-            PriorityResult.Text =
-                "Не удалось восстановить приоритет";
+            PriorityResult.Text = "Не удалось восстановить приоритет: " + ex.Message;
         }
         finally
         {
-            _priorityTestPid = null;
+            _priorityTestPid = -1;
             _originalPriority = null;
+        }
+    }
+
+    private void ScanStartup_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var items = new List<StartupRow>();
+
+            void ReadRunKey(RegistryKey root, string path, string location)
+            {
+                using var key = root.OpenSubKey(path, false);
+                if (key == null) return;
+
+                foreach (var name in key.GetValueNames())
+                {
+                    try
+                    {
+                        items.Add(new StartupRow
+                        {
+                            Name = name,
+                            Command = Convert.ToString(key.GetValue(name)) ?? "",
+                            Location = location
+                        });
+                    }
+                    catch { }
+                }
+            }
+
+            ReadRunKey(
+                Registry.CurrentUser,
+                @"Software\Microsoft\Windows\CurrentVersion\Run",
+                "HKCU");
+
+            ReadRunKey(
+                Registry.LocalMachine,
+                @"Software\Microsoft\Windows\CurrentVersion\Run",
+                "HKLM");
+
+            ReadRunKey(
+                Registry.LocalMachine,
+                @"Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+                "HKLM x86");
+
+            string startupFolder = Environment.GetFolderPath(
+                Environment.SpecialFolder.Startup);
+
+            if (Directory.Exists(startupFolder))
+            {
+                foreach (var file in Directory.GetFiles(startupFolder))
+                {
+                    items.Add(new StartupRow
+                    {
+                        Name = Path.GetFileName(file),
+                        Command = file,
+                        Location = "Startup"
+                    });
+                }
+            }
+
+            StartupGrid.ItemsSource = items;
+            Log("Автозагрузка проверена. Записей: " + items.Count);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                "Ошибка проверки автозагрузки:\n" + ex.Message,
+                "OptiPanel",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
+        }
+    }
+
+    private void ScanOverlays_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string[] known = {
+                "Discord",
+                "NVIDIA Share",
+                "NVIDIA Overlay",
+                "GameBar",
+                "GameBarFTServer",
+                "Overwolf",
+                "RTSS",
+                "RivaTuner",
+                "Steam"
+            };
+
+            var found = new List<string>();
+
+            foreach (var process in Process.GetProcesses())
+            {
+                try
+                {
+                    string name = process.ProcessName;
+
+                    if (known.Any(x =>
+                        name.Contains(
+                            x.Replace(" ", ""),
+                            StringComparison.OrdinalIgnoreCase)))
+                    {
+                        found.Add($"{name} (PID {process.Id})");
+                    }
+                }
+                catch { }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+
+            OverlayResult.Text = found.Count == 0
+                ? "Известные процессы оверлеев не обнаружены."
+                : "Возможные связанные процессы:\n\n" +
+                  string.Join("\n", found.Distinct());
+
+            OverlayResult.Text +=
+                "\n\nНаличие процесса не означает, что оверлей активен.";
+
+            Log("Проверка возможных оверлеев завершена.");
+        }
+        catch (Exception ex)
+        {
+            OverlayResult.Text = "Ошибка: " + ex.Message;
         }
     }
 
@@ -1249,7 +1197,6 @@ public partial class MainWindow : Window
     {
         _monitorTimer.Stop();
         _priorityResetTimer.Stop();
-
         RestoreCs2Priority();
 
         base.OnClosed(e);
